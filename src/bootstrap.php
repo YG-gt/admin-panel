@@ -19,6 +19,12 @@ function fail_closed(int $status, string $publicMessage, string $logMessage = ''
     exit;
 }
 
+foreach (['curl', 'mbstring', 'session', 'json'] as $ext) {
+    if (!extension_loaded($ext)) {
+        fail_closed(500, 'Configuration error.', 'required PHP extension is missing: ' . $ext);
+    }
+}
+
 $configPath = getenv('PARANOIA_CONFIG') ?: dirname(__DIR__) . '/config.ini';
 $config = is_file($configPath) ? parse_ini_file($configPath, true, INI_SCANNER_TYPED) : false;
 if (!is_array($config)) {
