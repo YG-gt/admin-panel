@@ -1,8 +1,29 @@
+; Copy to config.ini (it is git-ignored and lives outside the web root).
+
 [matrix]
-server = "https://trustsend.pro"
+; Where the panel reaches Synapse. Recommended: loopback, with the panel on the
+; same host as Synapse, so the admin API can be closed to the internet entirely.
+; Only https:// URLs, or http:// on 127.0.0.1 / ::1 / localhost, are accepted.
+server = "http://127.0.0.1:8008"
 domain = "trustsend.pro"
 
 [security]
 log_file = "/var/log/paranoia-matrix/admin-actions.log"
-max_failed_attempts = 5
-login_delay_microseconds = 300000 
+; Login rate-limit counters. Must be writable by PHP, not served by the web server.
+state_dir = "/var/lib/paranoia-matrix"
+
+max_failed_attempts = 5         ; per client address, then locked out
+lockout_seconds = 900
+login_delay_microseconds = 300000
+
+session_idle_seconds = 900      ; sign out after 15 minutes without activity
+session_max_seconds = 28800     ; and after 8 hours regardless
+
+min_password_length = 12        ; for passwords set through the panel
+
+; Comma-separated addresses or CIDR ranges allowed to open the panel.
+; Empty = no restriction. Example: "203.0.113.10, 10.8.0.0/24"
+allowed_ips = ""
+
+; Leave false. The panel refuses to work over plain HTTP; true is for local development only.
+allow_insecure_http = false
