@@ -14,9 +14,9 @@ function post(string $key): string {
 /** Query string that returns to the list the form was submitted from. */
 function back_query(string $page): string {
     $keep = [
-        'users' => ['page_num', 'per_page', 'search', 'show_deactivated'],
-        'rooms' => ['r_page', 'r_per_page', 'r_search'],
-        'logs'  => ['l_page', 'l_per_page', 'q'],
+        'users' => ['page_num', 'per_page', 'search', 'show_deactivated', 'sort', 'dir', 'department', 'group_departments'],
+        'rooms' => ['r_page', 'r_per_page', 'r_search', 'r_sort', 'r_dir'],
+        'logs'  => ['l_page', 'l_per_page', 'q', 'l_sort', 'l_dir'],
     ][$page] ?? [];
     $q = ['page' => $page];
     foreach ($keep as $k) {
@@ -67,10 +67,13 @@ function handle_post(string $page): never {
             $name = mb_substr(trim(post('displayname')), 0, 100);
             $type = post('user_type');
             $admin = post('is_admin') !== '';
+            $dept = (trim(post('new_department')) !== '' ? trim(post('new_department')) : trim(post('department')));
             if (!valid_localpart($u)) {
                 flash('error', 'Username may contain only a–z, 0–9 and . _ = -');
             } elseif ($problem = password_problem($p)) {
                 flash('error', $problem);
+            } elseif (!department_valid($dept)) {
+                flash('error', 'Department must be at most 80 characters without control characters.');
             } elseif (!valid_user_type($type)) {
                 flash('error', 'Unknown role.');
             } else {
@@ -85,6 +88,13 @@ function handle_post(string $page): never {
                 if ($name !== '') $body['displayname'] = $name;
                 if ($type !== '') $body['user_type'] = $type;
                 $res = mx_admin('PUT', U . rawurlencode($uid), $body);
+                if ($res['ok'] && $dept !== '') {
+                    try { department_save($uid, $dept); }
+                    catch (Throwable $ex) {
+                        error_log('paranoia.matrix: department save failed: ' . $ex->getMessage());
+                        flash('error', 'The account was created, but its department could not be saved. Retry from Manage.');
+                    }
+                }
                 finish($res, 'Created ' . $uid . '.', 'Could not create the user.',
                     'create user ' . $uid . ($admin ? ' (admin)' : '') . ($type !== '' ? ' (' . $type . ')' : ''));
             }
@@ -141,6 +151,28 @@ function handle_post(string $page): never {
                 $res = mx_admin('PUT', U . rawurlencode($uid), ['password' => $p, 'logout_devices' => true]);
                 finish($res, 'Password changed for ' . $uid . '. All their devices were signed out.',
                     'Could not change the password.', 'change password ' . $uid);
+            }
+            break;
+
+        case 'change_department':
+            $uid = post('user_id');
+            $dept = (trim(post('new_department')) !== '' ? trim(post('new_department')) : trim(post('department')));
+            if (!valid_local_user_id($uid) || !department_valid($dept)) {
+                flash('error', 'Choose a valid user and a department of at most 80 characters.');
+            } else {
+                $exists = mx_admin('GET', U . rawurlencode($uid));
+                if (!$exists['ok']) {
+                    flash('error', 'Could not verify this account. Department was not changed.');
+                    break;
+                }
+                try {
+                    department_save($uid, $dept);
+                    audit('department ' . $uid . ' -> ' . ($dept !== '' ? $dept : '(none)'));
+                    flash('success', 'Department updated.');
+                } catch (Throwable $ex) {
+                    error_log('paranoia.matrix: department save failed: ' . $ex->getMessage());
+                    flash('error', 'Could not save the department. Check panel storage permissions.');
+                }
             }
             break;
 

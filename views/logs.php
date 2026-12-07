@@ -11,11 +11,14 @@ if ($q !== '') {
         stripos($en['ts'], $q) !== false || stripos($en['user'], $q) !== false
         || stripos($en['action'], $q) !== false || stripos($en['ip'], $q) !== false));
 }
+$lSort = is_string($_GET['l_sort'] ?? null) && in_array($_GET['l_sort'], ['ts', 'user', 'ip', 'action'], true) ? $_GET['l_sort'] : 'ts';
+$lDir = ($_GET['l_dir'] ?? 'b') === 'f' ? 'f' : 'b';
+usort($entries, static fn($a, $b) => panel_compare($a[$lSort], $b[$lSort], $lDir));
 $total = count($entries);
 $pages = max(1, (int)ceil($total / $lpp));
 $rows  = array_slice($entries, ($lp - 1) * $lpp, $lpp);
 $filtered = $q !== '' || $lpp !== 50;
-$base = ['page' => 'logs', 'l_per_page' => $lpp, 'q' => $q];
+$base = ['page' => 'logs', 'l_per_page' => $lpp, 'q' => $q, 'l_sort' => $lSort, 'l_dir' => $lDir];
 ?>
 
 <header class="page-head">
@@ -34,6 +37,8 @@ $base = ['page' => 'logs', 'l_per_page' => $lpp, 'q' => $q];
 
 <form method="get" action="index.php" class="toolbar">
   <input type="hidden" name="page" value="logs">
+  <input type="hidden" name="l_sort" value="<?= e($lSort) ?>">
+  <input type="hidden" name="l_dir" value="<?= e($lDir) ?>">
   <input class="grow" type="search" name="q" placeholder="Filter by admin, address or action" value="<?= e($q) ?>" aria-label="Filter log">
   <select name="l_per_page" aria-label="Rows per page">
     <?php foreach ([10, 25, 50, 100, 200] as $n): ?>
@@ -48,10 +53,10 @@ $base = ['page' => 'logs', 'l_per_page' => $lpp, 'q' => $q];
   <table class="table table-log">
     <thead>
       <tr>
-        <th>Time</th>
-        <th>Admin</th>
-        <th>Address</th>
-        <th>Action</th>
+        <?= sort_header('Time', 'ts', $lSort, $lDir, $base, 'l_sort', 'l_dir') ?>
+        <?= sort_header('Admin', 'user', $lSort, $lDir, $base, 'l_sort', 'l_dir') ?>
+        <?= sort_header('Address', 'ip', $lSort, $lDir, $base, 'l_sort', 'l_dir') ?>
+        <?= sort_header('Action', 'action', $lSort, $lDir, $base, 'l_sort', 'l_dir') ?>
       </tr>
     </thead>
     <tbody>

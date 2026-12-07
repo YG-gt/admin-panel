@@ -5,6 +5,7 @@ declare(strict_types=1);
 require __DIR__ . '/security.php';
 require __DIR__ . '/audit.php';
 require __DIR__ . '/matrix.php';
+require __DIR__ . '/departments.php';
 
 /* ───────────────────────────── Config ───────────────────────────── */
 

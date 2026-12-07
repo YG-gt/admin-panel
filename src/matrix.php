@@ -7,7 +7,13 @@ declare(strict_types=1);
  * @param array|null  $body  JSON body (null = no body).
  * @return array{ok:bool, code:int, data:array, error:string}
  */
-function mx_request(string $method, string $path, ?array $body = null, ?string $token = null, array $query = []): array {
+function mx_request(
+    string $method,
+    string $path,
+    #[\SensitiveParameter] ?array $body = null,    // may carry a password
+    #[\SensitiveParameter] ?string $token = null,  // never shown in stack traces
+    array $query = []
+): array {
     $url = MATRIX_SERVER . $path . ($query ? '?' . http_build_query($query) : '');
     $isHttps = str_starts_with(MATRIX_SERVER, 'https://');
 

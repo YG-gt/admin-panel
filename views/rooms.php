@@ -5,12 +5,34 @@ $rPage   = max(1, (int)($_GET['r_page'] ?? 1));
 $rPer    = clamp_choice($_GET['r_per_page'] ?? 50, [10, 50, 100], 50);
 $rSearch = is_string($_GET['r_search'] ?? null) ? mb_substr(trim($_GET['r_search']), 0, 100) : '';
 
-$query = ['limit' => $rPer, 'from' => ($rPage - 1) * $rPer];
+$rSort = is_string($_GET['r_sort'] ?? null) && in_array($_GET['r_sort'], ['name', 'room_type', 'join_rules', 'joined_members', 'encryption', 'creator'], true) ? $_GET['r_sort'] : 'name';
+$rDir = ($_GET['r_dir'] ?? '') === 'b' ? 'b' : 'f';
+$query = [];
 if ($rSearch !== '') $query['search_term'] = $rSearch;
-
-$list  = mx_admin('GET', '/_synapse/admin/v1/rooms', null, $query);
-$rooms = $list['ok'] ? ($list['data']['rooms'] ?? []) : [];
-$total = $list['ok'] ? (int)($list['data']['total_rooms'] ?? count($rooms)) : 0;
+$list = ['ok' => true, 'error' => ''];
+$rooms = [];
+$total = 0;
+try {
+    if ($rSort === 'room_type') {
+        $rooms = panel_all_records('/_synapse/admin/v1/rooms', 'rooms', $query);
+        usort($rooms, static fn($a, $b) => panel_compare(($a['room_type'] ?? '') === 'm.space' ? 'Space' : 'Room',
+            ($b['room_type'] ?? '') === 'm.space' ? 'Space' : 'Room', $rDir) ?: strcmp($a['room_id'], $b['room_id']));
+        $total = count($rooms);
+        $rPage = min($rPage, max(1, (int)ceil($total / $rPer)));
+        $rooms = array_slice($rooms, ($rPage - 1) * $rPer, $rPer);
+    } else {
+        // Synapse's forward member-count order is descending; the header uses ascending.
+        $apiDir = $rSort === 'joined_members' ? ($rDir === 'f' ? 'b' : 'f') : $rDir;
+        $query += ['limit' => $rPer, 'from' => ($rPage - 1) * $rPer, 'order_by' => $rSort, 'dir' => $apiDir];
+        $list = mx_admin('GET', '/_synapse/admin/v1/rooms', null, $query);
+        $rooms = $list['ok'] ? ($list['data']['rooms'] ?? []) : [];
+        $total = $list['ok'] ? (int)($list['data']['total_rooms'] ?? count($rooms)) : 0;
+    }
+} catch (Throwable $ex) {
+    error_log('paranoia.matrix: room sorting failed: ' . $ex->getMessage());
+    $list = ['ok' => false, 'error' => 'Could not load rooms for sorting. Narrow the search or retry.'];
+    $rooms = [];
+}
 $pages = max(1, (int)ceil($total / $rPer));
 
 // Options for the dialogs (first 500 rooms / users).
@@ -26,7 +48,7 @@ $room_label = static function (array $r): string {
     return ($name !== '' ? $name : 'Unnamed') . ' (' . (string)($r['room_id'] ?? '') . ')';
 };
 $filtered = $rSearch !== '' || $rPer !== 50;
-$base = ['page' => 'rooms', 'r_per_page' => $rPer, 'r_search' => $rSearch];
+$base = ['page' => 'rooms', 'r_per_page' => $rPer, 'r_search' => $rSearch, 'r_sort' => $rSort, 'r_dir' => $rDir];
 ?>
 
 <header class="page-head">
@@ -47,6 +69,8 @@ $base = ['page' => 'rooms', 'r_per_page' => $rPer, 'r_search' => $rSearch];
 
 <form method="get" action="index.php" class="toolbar">
   <input type="hidden" name="page" value="rooms">
+  <input type="hidden" name="r_sort" value="<?= e($rSort) ?>">
+  <input type="hidden" name="r_dir" value="<?= e($rDir) ?>">
   <input class="grow" type="search" name="r_search" placeholder="Search by name or ID" value="<?= e($rSearch) ?>" aria-label="Search rooms">
   <select name="r_per_page" aria-label="Rows per page">
     <?php foreach ([10, 50, 100] as $n): ?>
@@ -61,12 +85,12 @@ $base = ['page' => 'rooms', 'r_per_page' => $rPer, 'r_search' => $rSearch];
   <table class="table">
     <thead>
       <tr>
-        <th>Room</th>
-        <th>Kind</th>
-        <th>Access</th>
-        <th class="num">Members</th>
-        <th>Encryption</th>
-        <th>Creator</th>
+        <?= sort_header('Room', 'name', $rSort, $rDir, $base, 'r_sort', 'r_dir', '') ?>
+        <?= sort_header('Kind', 'room_type', $rSort, $rDir, $base, 'r_sort', 'r_dir', '') ?>
+        <?= sort_header('Access', 'join_rules', $rSort, $rDir, $base, 'r_sort', 'r_dir', '') ?>
+        <?= sort_header('Members', 'joined_members', $rSort, $rDir, $base, 'r_sort', 'r_dir', 'num') ?>
+        <?= sort_header('Encryption', 'encryption', $rSort, $rDir, $base, 'r_sort', 'r_dir', '') ?>
+        <?= sort_header('Creator', 'creator', $rSort, $rDir, $base, 'r_sort', 'r_dir', '') ?>
         <th class="col-action"><span class="sr-only">Actions</span></th>
       </tr>
     </thead>

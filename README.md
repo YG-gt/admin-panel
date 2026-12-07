@@ -63,3 +63,34 @@ config.ini       настройки (не в git, вне web root)
 cp config.ini.example config.ini      # allow_insecure_http = true, state_dir и log_file — в /tmp
 php -S 127.0.0.1:8080 -t public
 ```
+
+
+## Departments, last connection and table controls
+
+Departments are panel-only metadata. Assign an existing department, enter a new
+one, or clear it in **Users → Manage → Department**. New users can be assigned at
+creation. Filter by department or enable **Group by department**. Roles and chat
+permissions are unchanged. One account has one department. Names are limited to
+80 characters; stored values are escaped on output.
+
+The mapping is stored in the private `security.state_dir` as
+`departments-<homeserver hash>.json`, scoped by `matrix.domain`. Back up this file
+with the panel state. Writes use an exclusive lock and atomic replacement. Keep
+this directory outside the webroot and writable by PHP; code updates preserve it.
+No Synapse database migration is needed.
+
+**Last connection (UTC)** uses Synapse's `last_seen_ts`. It includes background
+client synchronization and can lag the current time. A dash means no timestamp
+was reported; it is not evidence that an account has never been used.
+
+Click a column heading to sort, and click again to reverse direction. Sorting
+and filters are preserved in pagination and after user actions. Server-supported
+sorts run in Synapse before pagination. Department/role/grouping and room-kind
+sorting load the complete searched set first (up to 25,000 rows); larger sets
+show an error and require a narrower search, rather than sorting a partial page.
+Department grouping is primary; the selected column sorts within each department.
+
+All single-value selects have themed menus with keyboard navigation, selected
+indicators and search for longer lists. Escape closes the menu, Tab proceeds to
+the next control. Native selects remain available with JavaScript disabled.
+Deploy `src/departments.php` with the other application files.

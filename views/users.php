@@ -6,18 +6,60 @@ $perPage = clamp_choice($_GET['per_page'] ?? 50, [10, 50, 100], 50);
 $search  = is_string($_GET['search'] ?? null) ? mb_substr(trim($_GET['search']), 0, 100) : '';
 $showDeactivated = !empty($_GET['show_deactivated']);
 
-$query = ['limit' => $perPage, 'from' => ($pageNum - 1) * $perPage, 'guests' => 'false'];
-if ($search !== '')   $query['name'] = $search;
+$sort = is_string($_GET['sort'] ?? null) && in_array($_GET['sort'], ['name', 'user_type', 'deactivated', 'department', 'creation_ts', 'last_seen_ts'], true) ? $_GET['sort'] : 'name';
+$direction = ($_GET['dir'] ?? '') === 'b' ? 'b' : 'f';
+$department = is_string($_GET['department'] ?? null) ? mb_substr(trim($_GET['department']), 0, 80) : '';
+$groupDepartments = !empty($_GET['group_departments']);
+$departments = [];
+$departmentNames = [];
+$users = [];
+$total = 0;
+$list = ['ok' => true, 'error' => ''];
+$query = ['guests' => 'false'];
+if ($search !== '') $query['name'] = $search;
 if ($showDeactivated) $query['deactivated'] = 'true';
-
-$list  = mx_admin('GET', '/_synapse/admin/v2/users', null, $query);
-$users = $list['ok'] ? ($list['data']['users'] ?? []) : [];
-$total = $list['ok'] ? (int)($list['data']['total'] ?? count($users)) : 0;
+try {
+    $departments = departments_read();
+    $departmentNames = array_values(array_unique(array_values($departments)));
+    natcasesort($departmentNames);
+    if ($department !== '' || $groupDepartments || in_array($sort, ['department', 'user_type'], true)) {
+        $users = panel_all_records('/_synapse/admin/v2/users', 'users', $query);
+        if ($department !== '') {
+            $users = array_values(array_filter($users, static fn($u) =>
+                $department === '__none__' ? ($departments[$u['name']] ?? '') === '' : ($departments[$u['name']] ?? '') === $department));
+        }
+        usort($users, static function ($a, $b) use ($sort, $direction, $departments, $groupDepartments) {
+            $da = $departments[$a['name']] ?? '';
+            $db = $departments[$b['name']] ?? '';
+            if ($groupDepartments && ($cmp = panel_compare($da, $db, 'f')) !== 0) return $cmp;
+            $value = static fn($u) => match ($sort) {
+                'department' => $departments[$u['name']] ?? '',
+                'user_type' => !empty($u['admin']) ? 'Admin' : (USER_TYPES[$u['user_type'] ?? ''] ?? 'User'),
+                default => $u[$sort] ?? null,
+            };
+            return panel_compare($value($a), $value($b), $direction) ?: strcmp($a['name'], $b['name']);
+        });
+        $total = count($users);
+        $pageNum = min($pageNum, max(1, (int)ceil($total / $perPage)));
+        $users = array_slice($users, ($pageNum - 1) * $perPage, $perPage);
+    } else {
+        $query += ['limit' => $perPage, 'from' => ($pageNum - 1) * $perPage, 'order_by' => $sort, 'dir' => $direction];
+        $list = mx_admin('GET', '/_synapse/admin/v2/users', null, $query);
+        $users = $list['ok'] ? ($list['data']['users'] ?? []) : [];
+        $total = $list['ok'] ? (int)($list['data']['total'] ?? count($users)) : 0;
+    }
+} catch (Throwable $ex) {
+    error_log('paranoia.matrix: users/department listing failed: ' . $ex->getMessage());
+    $list = ['ok' => false, 'error' => 'Could not load the full user list or department storage. Try a narrower search or check the panel logs.'];
+    $users = [];
+    $total = 0;
+}
 $pages = max(1, (int)ceil($total / $perPage));
-
 $activeUsers = mx_active_users(500);
-$filtered = $search !== '' || $showDeactivated || $perPage !== 50;
-$base = ['page' => 'users', 'per_page' => $perPage, 'search' => $search] + ($showDeactivated ? ['show_deactivated' => 1] : []);
+$filtered = $search !== '' || $showDeactivated || $perPage !== 50 || $department !== '' || $groupDepartments;
+$base = ['page' => 'users', 'per_page' => $perPage, 'search' => $search, 'sort' => $sort, 'dir' => $direction,
+         'department' => $department] + ($showDeactivated ? ['show_deactivated' => 1] : [])
+         + ($groupDepartments ? ['group_departments' => 1] : []);
 ?>
 
 <header class="page-head">
@@ -37,12 +79,22 @@ $base = ['page' => 'users', 'per_page' => $perPage, 'search' => $search] + ($sho
 
 <form method="get" action="index.php" class="toolbar">
   <input type="hidden" name="page" value="users">
+  <input type="hidden" name="sort" value="<?= e($sort) ?>">
+  <input type="hidden" name="dir" value="<?= e($direction) ?>">
   <input class="grow" type="search" name="search" placeholder="Search by name or ID" value="<?= e($search) ?>" aria-label="Search users">
   <select name="per_page" aria-label="Rows per page">
     <?php foreach ([10, 50, 100] as $n): ?>
       <option value="<?= $n ?>"<?= $perPage === $n ? ' selected' : '' ?>><?= $n ?> rows</option>
     <?php endforeach; ?>
   </select>
+  <select name="department" aria-label="Filter by department">
+    <option value="">All departments</option>
+    <option value="__none__"<?= $department === '__none__' ? ' selected' : '' ?>>No department</option>
+    <?php foreach ($departmentNames as $dept): ?>
+      <option value="<?= e($dept) ?>"<?= $department === $dept ? ' selected' : '' ?>><?= e($dept) ?></option>
+    <?php endforeach; ?>
+  </select>
+  <label class="check"><input type="checkbox" name="group_departments" value="1"<?= $groupDepartments ? ' checked' : '' ?>> Group by department</label>
   <label class="check"><input type="checkbox" name="show_deactivated" value="1"<?= $showDeactivated ? ' checked' : '' ?>> Include deactivated</label>
   <button class="btn" type="submit">Apply</button>
   <?php if ($filtered): ?><a class="btn btn-quiet" href="<?= e(url(['page' => 'users'])) ?>">Reset</a><?php endif; ?>
@@ -52,20 +104,22 @@ $base = ['page' => 'users', 'per_page' => $perPage, 'search' => $search] + ($sho
   <table class="table">
     <thead>
       <tr>
-        <th>User</th>
-        <th>Role</th>
-        <th>Status</th>
-        <th>Created</th>
+        <?= sort_header('User', 'name', $sort, $direction, $base, 'sort', 'dir') ?>
+        <?= sort_header('Role', 'user_type', $sort, $direction, $base, 'sort', 'dir') ?>
+        <?= sort_header('Department', 'department', $sort, $direction, $base, 'sort', 'dir') ?>
+        <?= sort_header('Status', 'deactivated', $sort, $direction, $base, 'sort', 'dir') ?>
+        <?= sort_header('Created (UTC)', 'creation_ts', $sort, $direction, $base, 'sort', 'dir') ?>
+        <?= sort_header('Last connection (UTC)', 'last_seen_ts', $sort, $direction, $base, 'sort', 'dir') ?>
         <th class="col-action"><span class="sr-only">Actions</span></th>
       </tr>
     </thead>
     <tbody>
     <?php if (!$users): ?>
-      <tr><td colspan="5" class="empty">
+      <tr><td colspan="7" class="empty">
         <?= $filtered ? 'No accounts match this filter. Reset it to see everyone.' : 'No accounts yet. Create the first one.' ?>
       </td></tr>
     <?php endif; ?>
-    <?php foreach ($users as $u):
+    <?php $lastDepartment = null; foreach ($users as $u):
         $uid   = (string)($u['name'] ?? '');
         if ($uid === '') continue;
         $name  = (string)($u['displayname'] ?? '');
@@ -73,8 +127,13 @@ $base = ['page' => 'users', 'per_page' => $perPage, 'search' => $search] + ($sho
         $dead  = !empty($u['deactivated']);
         $type  = (string)($u['user_type'] ?? '');
         $self  = strcasecmp($uid, current_user()) === 0;
-        $created = !empty($u['creation_ts']) ? date('Y-m-d H:i', (int)($u['creation_ts'] / 1000)) : '—';
+        $userDepartment = $departments[$uid] ?? '';
+        $lastSeen = !empty($u['last_seen_ts']) ? gmdate('Y-m-d H:i', (int)($u['last_seen_ts'] / 1000)) : '—';
+        $created = !empty($u['creation_ts']) ? gmdate('Y-m-d H:i', (int)($u['creation_ts'] / 1000)) : '—';
     ?>
+      <?php if ($groupDepartments && $lastDepartment !== $userDepartment): $lastDepartment = $userDepartment; ?>
+        <tr class="department-heading"><th colspan="7" scope="rowgroup"><?= e($userDepartment !== '' ? $userDepartment : 'No department') ?></th></tr>
+      <?php endif; ?>
       <tr<?= $dead ? ' class="is-off"' : '' ?>>
         <td>
           <div class="who">
@@ -87,13 +146,16 @@ $base = ['page' => 'users', 'per_page' => $perPage, 'search' => $search] + ($sho
           <?php if ($type !== ''): ?><span class="badge"><?= e(USER_TYPES[$type] ?? $type) ?></span><?php endif; ?>
           <?php if (!$admin && $type === ''): ?><span class="muted">User</span><?php endif; ?>
         </td>
+        <td><?= $userDepartment !== '' ? e($userDepartment) : '<span class="muted">—</span>' ?></td>
         <td><?= $dead ? '<span class="badge badge-bad">Deactivated</span>' : '<span class="badge badge-ok">Active</span>' ?></td>
         <td class="nowrap muted"><?= e($created) ?></td>
+        <td class="nowrap muted" title="Last client connection recorded by Synapse. Background sync counts; this is not the last message."><?= e($lastSeen) ?></td>
         <td class="col-action">
           <button class="btn btn-sm" type="button" data-open="dlg-user"
                   data-uid="<?= e($uid) ?>"
                   data-name="<?= e($name !== '' ? $name : local_name($uid)) ?>"
                   data-type="<?= e($type) ?>"
+                  data-department="<?= e($userDepartment) ?>"
                   data-flags="<?= ($dead ? 'inactive' : 'active') . ($admin ? ' admin' : ' not-admin') . ($self ? ' self' : ' not-self') ?>">Manage</button>
         </td>
       </tr>
@@ -138,6 +200,24 @@ $base = ['page' => 'users', 'per_page' => $perPage, 'search' => $search] + ($sho
         <?php endforeach; ?>
       </select>
       <button class="btn" type="submit">Save role</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h3>Department</h3>
+    <form method="post" action="<?= here() ?>" class="stack">
+      <input type="hidden" name="action" value="change_department">
+      <?= csrf_field() ?>
+      <input type="hidden" name="user_id" data-fill-value="uid">
+      <select name="department" data-fill-value="department" aria-label="Department">
+        <option value="">No department</option>
+        <?php foreach ($departmentNames as $dept): ?>
+          <option value="<?= e($dept) ?>"><?= e($dept) ?></option>
+        <?php endforeach; ?>
+      </select>
+      <label class="field">New department (optional)<input name="new_department" maxlength="80" autocomplete="off" data-clear></label>
+      <p class="hint">Only groups users in this panel. Does not change chat access or roles.</p>
+      <div><button class="btn" type="submit">Save department</button></div>
     </form>
   </section>
 
@@ -217,6 +297,16 @@ $base = ['page' => 'users', 'per_page' => $perPage, 'search' => $search] + ($sho
     <div class="field">
       <label for="new-displayname">Display name <span class="muted">(optional)</span></label>
       <input id="new-displayname" name="displayname" maxlength="100" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="new-department">Department</label>
+      <select id="new-department" name="department">
+        <option value="">No department</option>
+        <?php foreach ($departmentNames as $dept): ?>
+          <option value="<?= e($dept) ?>"><?= e($dept) ?></option>
+        <?php endforeach; ?>
+      </select>
+      <input name="new_department" maxlength="80" placeholder="Or enter a new department" aria-label="New department" autocomplete="off">
     </div>
     <?= password_field('pw-create', 'Password') ?>
     <div class="field">

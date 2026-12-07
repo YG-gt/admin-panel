@@ -6,6 +6,18 @@ function url(array $params): string {
     return 'index.php?' . http_build_query($params);
 }
 
+function sort_header(string $label, string $column, string $current, string $direction,
+                     array $base, string $sortKey, string $dirKey, string $class = ''): string {
+    $active = $column === $current;
+    $next = $active && $direction === 'f' ? 'b' : 'f';
+    $aria = $active ? ($direction === 'f' ? 'ascending' : 'descending') : 'none';
+    $params = array_merge($base, [$sortKey => $column, $dirKey => $next]);
+    $icon = $active ? ($direction === 'f' ? '↑' : '↓') : '↕';
+    return '<th class="' . e($class) . '" aria-sort="' . $aria . '"><a class="sort-link" href="'
+        . e(url($params)) . '" title="Sort by ' . e($label) . ' ' . ($next === 'f' ? 'ascending' : 'descending') . '">'
+        . e($label) . '<span class="sort-icon" aria-hidden="true">' . $icon . '</span></a></th>';
+}
+
 /** Current URL (page + filters) so forms post back to the list they sit on. */
 function here(): string {
     $q = [];
